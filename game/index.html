@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Rocket Dodger — one-button rocket dodger</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#0b1026;overflow:hidden;
+    font-family:"Segoe UI",system-ui,-apple-system,sans-serif;-webkit-user-select:none;user-select:none}
+  #game{display:block;width:100vw;height:100vh;touch-action:none}
+  #hud{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;
+    padding:14px 18px;color:#fff;font-weight:700;font-size:22px;pointer-events:none;
+    text-shadow:0 2px 6px rgba(0,0,0,.7)}
+  #msg{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    color:#fff;text-align:center;pointer-events:none;text-shadow:0 2px 10px rgba(0,0,0,.8)}
+  #msg h1{font-size:44px;margin:0 0 8px}
+  #msg p{font-size:20px;margin:6px 0;opacity:.92}
+  #msg .big{font-size:26px;font-weight:800}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud"><span id="score">SCORE 0</span><span id="best">BEST 0</span></div>
+<div id="msg"></div>
+<script>
+(function(){
+  "use strict";
+  var cv=document.getElementById("game"), ctx=cv.getContext("2d");
+  var scoreEl=document.getElementById("score"), bestEl=document.getElementById("best"),
+      msgEl=document.getElementById("msg");
+  var W=0,H=0,DPR=1;
+  function resize(){
+    DPR=Math.min(window.devicePixelRatio||1,2);
+    W=window.innerWidth; H=window.innerHeight;
+    cv.width=W*DPR; cv.height=H*DPR; cv.style.width=W+"px"; cv.style.height=H+"px";
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  window.addEventListener("resize",resize); resize();
+
+  var best=0; try{ best=parseInt(localStorage.getItem("rocketDodgerBest")||"0",10)||0; }catch(e){}
+  var state="ready"; // ready | playing | over
+  var rocket, asteroids, score, spawnT, speed, keys, auto, autoT;
+  var params=new URLSearchParams(location.search);
+  auto=params.has("auto"); // demo autopilot (?auto=1) steers the rocket by itself
+
+  function reset(){
+    rocket={x:W/2,y:H-130,r:22,vx:0};
+    asteroids=[]; score=0; spawnT=0; speed=2.6; keys={};
+    bestEl.textContent="BEST "+best;
+    scoreEl.textContent="SCORE 0";
+  }
+  function start(){
+    reset(); state="playing";
+    msgEl.innerHTML="";
+    if(auto){ autoT=0; }
+  }
+  function gameOver(){
+    state="over";
+    if(score>best){ best=score; try{ localStorage.setItem("rocketDodgerBest",String(best)); }catch(e){} }
+    bestEl.textContent="BEST "+best;
+    msgEl.innerHTML="<h1>💥 GAME OVER</h1><p class='big'>Score: "+score+" &nbsp;·&nbsp; Best: "+best+"</p><p>Press <b>Space</b> or tap to restart</p>";
+  }
+  function spawn(){
+    var r=16+Math.random()*26;
+    asteroids.push({x:r+Math.random()*(W-2*r),y:-r-10,r:r,vy:speed*(0.8+Math.random()*0.7),rot:Math.random()*6.28,vr:(Math.random()-0.5)*0.03});
+  }
+  function update(dt){
+    if(state!=="playing") return;
+    // steering: arrows / A,D + touch drag
+    var ax=0;
+    if(keys.ArrowLeft||keys.a) ax-=1;
+    if(keys.ArrowRight||keys.d) ax+=1;
+    if(auto){
+      // autopilot: dodge the nearest asteroid above the rocket
+      autoT+=dt; var threat=null;
+      for(var i=0;i<asteroids.length;i++){ var a=asteroids[i];
+        if(a.y<rocket.y && a.y>rocket.y-420 && Math.abs(a.x-rocket.x)<90){ if(!threat||a.y>threat.y) threat=a; } }
+      if(threat){ ax=(rocket.x<threat.x)?-1:1; }
+      else if(autoT>1.2){ ax=Math.sin(autoT*0.7)>0?0.6:-0.6; }
+    }
+    rocket.vx+=ax*0.9*dt; rocket.vx*=Math.pow(0.86,dt);
+    rocket.x+=rocket.vx*dt;
+    if(rocket.x<24){rocket.x=24;rocket.vx=0;}
+    if(rocket.x>W-24){rocket.x=W-24;rocket.vx=0;}
+    spawnT-=dt;
+    if(spawnT<=0){ spawn(); spawnT=Math.max(22,58-speed*4); }
+    speed+=0.004*dt;
+    for(var j=asteroids.length-1;j>=0;j--){
+      var b=asteroids[j]; b.y+=b.vy*dt; b.rot+=b.vr*dt;
+      if(b.y-H>b.r+40){ asteroids.splice(j,1); score++; scoreEl.textContent="SCORE "+score; continue; }
+      var dx=b.x-rocket.x, dy=b.y-rocket.y, rr=b.r+rocket.r-6;
+      if(dx*dx+dy*dy<rr*rr){ gameOver(); return; }
+    }
+  }
+  function star(x,y,r){ ctx.beginPath(); for(var i=0;i<8;i++){ var a=i*Math.PI/4, rr2=(i%2===0)?r:r*0.45;
+    ctx[i===0?"moveTo":"lineTo"](x+Math.cos(a)*rr2,y+Math.sin(a)*rr2);} ctx.closePath(); }
+  function draw(){
+    // space background
+    var g=ctx.createLinearGradient(0,0,0,H); g.addColorStop(0,"#0b1026"); g.addColorStop(1,"#1b0f3a");
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle="#fff";
+    for(var s=0;s<70;s++){ var sx=(s*97)%W, sy=(s*57)%H; ctx.globalAlpha=0.25+((s*13)%10)/22; ctx.fillRect(sx,sy,2,2); }
+    ctx.globalAlpha=1;
+    // asteroids
+    for(var i=0;i<asteroids.length;i++){ var a=asteroids[i];
+      ctx.save(); ctx.translate(a.x,a.y); ctx.rotate(a.rot);
+      ctx.fillStyle="#8d7d6b"; star(0,0,a.r); ctx.fill();
+      ctx.fillStyle="#6b5d4f"; star(0,0,a.r*0.62); ctx.fill();
+      ctx.fillStyle="#a89a86"; ctx.beginPath(); ctx.arc(-a.r*0.3,-a.r*0.25,a.r*0.2,0,6.29); ctx.fill();
+      ctx.restore();
+    }
+    // rocket (drawn as a little rocket: body + window + flame)
+    ctx.save(); ctx.translate(rocket.x,rocket.y);
+    var flame=10+Math.random()*10;
+    ctx.fillStyle="#ff9d00"; ctx.beginPath(); ctx.moveTo(-8,18); ctx.lineTo(0,18+flame+14); ctx.lineTo(8,18); ctx.closePath(); ctx.fill();
+    ctx.fillStyle="#ffcf3f"; ctx.beginPath(); ctx.moveTo(-5,18); ctx.lineTo(0,18+flame); ctx.lineTo(5,18); ctx.closePath(); ctx.fill();
+    ctx.fillStyle="#e63946"; ctx.beginPath(); ctx.moveTo(-10,14); ctx.lineTo(-20,26); ctx.lineTo(-10,22); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(10,14); ctx.lineTo(20,26); ctx.lineTo(10,22); ctx.closePath(); ctx.fill();
+    ctx.fillStyle="#f1faee"; ctx.beginPath(); ctx.moveTo(0,-30); ctx.quadraticCurveTo(14,-8,12,16); ctx.lineTo(-12,16); ctx.quadraticCurveTo(-14,-8,0,-30); ctx.fill();
+    ctx.fillStyle="#457b9d"; ctx.beginPath(); ctx.arc(0,-6,7,0,6.29); ctx.fill();
+    ctx.fillStyle="#a8dadc"; ctx.beginPath(); ctx.arc(-2,-8,2.5,0,6.29); ctx.fill();
+    ctx.restore();
+    if(state==="ready"){
+      msgEl.innerHTML="<h1>🚀 ROCKET DODGER</h1><p>Steer with ← → or drag</p><p>+1 per asteroid dodged</p><p class='big'>Press Space or tap to start</p>";
+    }
+  }
+  var last=performance.now();
+  function loop(now){
+    var dt=Math.min(3,(now-last)/16.7); last=now;
+    update(dt); draw();
+    requestAnimationFrame(loop);
+  }
+  window.addEventListener("keydown",function(e){
+    keys[e.key]=true;
+    if(e.key===" "||e.key==="ArrowLeft"||e.key==="ArrowRight"){ e.preventDefault(); }
+    if(e.key===" "){ if(state!=="playing") start(); }
+  });
+  window.addEventListener("keyup",function(e){ keys[e.key]=false; });
+  function pointer(x){ if(state!=="playing"){ start(); return; } rocket.x=x; rocket.vx=0; }
+  cv.addEventListener("pointerdown",function(e){ pointer(e.clientX); });
+  cv.addEventListener("pointermove",function(e){ if(e.buttons) pointer(e.clientX); });
+  reset(); state="ready";
+  if(auto) start(); // demo mode: the game plays itself so it can be recorded
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
